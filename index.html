@@ -52,9 +52,10 @@ footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
 
 <section id="adminPanel" class="panel hidden">
 <div class="row" style="justify-content:space-between"><h2 id="adminHeading">Admin: Add Movie</h2><button id="logoutBtn" class="secondary">Logout</button></div>
-<p class="note">Pehle video provider par apni movie upload karein. Phir uska supported embed URL yahan paste karein. Ye form video file upload nahi karta.</p>
+<p class="note">Admin yahan Google Drive ya YouTube ki movie link paste kare. Publish karne ke baad movie sab users ki list mein nazar aayegi aur woh Watch dabakar dekh sakenge. Video file Google Drive par hi rehti hai, app mein upload nahi hoti.</p>
 <label>Movie title</label><input id="movieTitle" placeholder="Movie name">
-<label>Embed URL</label><input id="embedUrl" type="url" placeholder="https://cdn.bamboo-cloud.com/api/embed?...">
+<label>Google Drive ya YouTube Video Link</label><input id="embedUrl" type="url" placeholder="Google Drive ya YouTube link paste karein">
+<p class="note">Google Drive mein General access “Anyone with the link” aur Viewer set karein. YouTube ka normal video link ya Google Drive ki video file ka share link paste karein. Folder link nahi.</p>
 <label>Poster image URL (optional)</label><input id="posterUrl" type="url" placeholder="https://...">
 <label>Description (optional)</label><textarea id="description" rows="3" placeholder="Short description"></textarea>
 <div class="row"><button id="addMovieBtn">Publish Movie</button><button id="cancelEditBtn" class="secondary hidden" type="button">Cancel Edit</button></div>
@@ -87,18 +88,39 @@ const adminMsg = msg => $("adminMsg").textContent = msg;
 let currentUser = null;
 let editingMovieId = null;
 
-function validEmbed(value){
+function normalizeVideoUrl(value){
   try {
-    const u = new URL(value);
-    return u.protocol === "https:" && u.hostname === "cdn.bamboo-cloud.com" && u.pathname === "/api/embed";
-  } catch { return false; }
+    const u = new URL(value.trim());
+    if (u.protocol !== "https:") return "";
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    // YouTube: accept watch, youtu.be, shorts, and embed links.
+    if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
+      let id = "";
+      if (host === "youtu.be") id = u.pathname.split("/").filter(Boolean)[0] || "";
+      else if (u.pathname === "/watch") id = u.searchParams.get("v") || "";
+      else { const m = u.pathname.match(/^\/(?:embed|shorts)\/([A-Za-z0-9_-]+)/); if (m) id = m[1]; }
+      if (!/^[A-Za-z0-9_-]{6,}$/.test(id)) return "";
+      return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}`;
+    }
+
+    // Google Drive file share links.
+    if (host !== "drive.google.com") return "";
+    let id = "";
+    const fileMatch = u.pathname.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
+    if (fileMatch) id = fileMatch[1];
+    if (!id) id = u.searchParams.get("id") || "";
+    if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) return "";
+    return `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
+  } catch { return ""; }
 }
+function validEmbed(value){ return !!normalizeVideoUrl(value); }
 function safePoster(value){
   try { const u = new URL(value); return u.protocol === "https:" ? u.href : ""; } catch { return ""; }
 }
 function showMovie(movie){
-  if (!validEmbed(movie.embedUrl)) { alert("This movie has an invalid or unsupported player link."); return; }
-  $("player").src = movie.embedUrl;
+  const playerUrl = normalizeVideoUrl(movie.embedUrl || "");
+  if (!playerUrl) { alert("Please paste a valid Google Drive or YouTube video link."); return; }
+  $("player").src = playerUrl;
   $("playerWrap").style.display = "block";
   $("nowTitle").textContent = movie.title || "Now Playing";
   $("nowTitle").classList.remove("hidden");
@@ -124,11 +146,11 @@ function clearEdit() {
 }
 async function removeMovie(movie) {
   if (!currentUser) { alert("Admin login required."); return; }
-  if (!confirm(`Delete "${movie.title || "this movie"}" from AND MOVIES? The video file on Bamboo Cloud will not be deleted.`)) return;
+  if (!confirm(`Delete "${movie.title || "this movie"}" from AND MOVIES? The video file on Google Drive will not be deleted.`)) return;
   try {
     await deleteDoc(doc(db,"movies",movie.id));
     if (editingMovieId === movie.id) clearEdit();
-    adminMsg("Movie catalogue se delete ho gayi. Bamboo Cloud video alag se rahegi.");
+    adminMsg("Movie catalogue se delete ho gayi. Google Drive video alag se rahegi.");
     await loadMovies();
   } catch(e) { adminMsg("Delete nahi hui: " + e.message); }
 }
@@ -186,14 +208,14 @@ $("addMovieBtn").onclick = async () => {
   const title = $("movieTitle").value.trim();
   const embedUrl = $("embedUrl").value.trim();
   if (!title || !validEmbed(embedUrl)) {
-    adminMsg("Movie title aur valid Bamboo Cloud embed URL zaroori hai.");
+    adminMsg("Movie title aur valid Google Drive ya YouTube video link zaroori hai.");
     return;
   }
   if (!currentUser) { adminMsg("Admin login required."); return; }
   $("addMovieBtn").disabled = true; adminMsg(editingMovieId ? "Saving changes..." : "Publishing...");
   try {
     const movieData = {
-      title, embedUrl, posterUrl:safePoster($("posterUrl").value.trim()),
+      title, embedUrl:normalizeVideoUrl(embedUrl), posterUrl:safePoster($("posterUrl").value.trim()),
       description:$("description").value.trim()
     };
     if (editingMovieId) {
