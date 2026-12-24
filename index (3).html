@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AND MOVIES</title>
+<style>
+:root{color-scheme:dark;--bg:#090d16;--panel:#121a29;--muted:#aab4c5;--accent:#e6b84b;--line:#263248}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff;font-family:Arial,sans-serif}
+header{padding:18px 16px;background:#101827;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;position:sticky;top:0;z-index:2}
+h1{font-size:21px;margin:0;color:var(--accent);letter-spacing:1px}
+button{border:0;border-radius:8px;padding:11px 14px;background:var(--accent);color:#171717;font-weight:bold;cursor:pointer}
+button.secondary{background:#29364c;color:#fff}button.danger{background:#8c3030;color:#fff}
+main{max-width:1000px;margin:auto;padding:18px}
+.note{color:var(--muted);font-size:13px;line-height:1.5}
+#status{margin:12px 0;color:var(--muted);font-size:13px}
+#playerWrap{display:none;background:#000;border-radius:12px;overflow:hidden;margin:16px 0}
+#player{width:100%;aspect-ratio:16/9;border:0;display:block}
+#nowTitle{font-size:20px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:13px}
+.movie{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.movie img{width:100%;aspect-ratio:2/3;object-fit:cover;background:#202b3d;display:block}
+.movie .info{padding:10px}.movie h3{font-size:15px;margin:0 0 9px;overflow-wrap:anywhere}
+.empty{padding:25px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px}
+.panel{background:var(--panel);border:1px solid var(--line);padding:15px;border-radius:12px;margin:18px 0}
+input,textarea{width:100%;padding:12px;margin:6px 0 12px;border-radius:8px;border:1px solid var(--line);background:#0b1220;color:#fff}
+label{font-size:13px;color:#d7deea}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.hidden{display:none!important}
+footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<header><h1>AND MOVIES</h1><button id="adminToggle" class="secondary hidden">Admin Panel</button></header>
+<main>
+<div id="status">Connecting to AND MOVIES...</div>
+<section id="playerWrap">
+<iframe id="player" title="Movie player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+</section>
+<h2 id="nowTitle" class="hidden"></h2>
+<h2>Movies</h2>
+<div id="movies" class="grid"><div class="empty">Loading movies...</div></div>
+
+<section id="loginPanel" class="panel hidden">
+<h2>Admin Login</h2>
+<p class="note">Sirf authorized admin apne Firebase Email aur Password se sign in kare.</p>
+<label>Email</label><input id="email" type="email" autocomplete="username" placeholder="Admin email">
+<label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Admin password">
+<div class="row"><button id="loginBtn">Login</button><button id="closeLogin" class="secondary">Close</button></div>
+<p id="loginMsg" class="note"></p>
+</section>
+
+<section id="adminPanel" class="panel hidden">
+<div class="row" style="justify-content:space-between"><h2 id="adminHeading">Admin: Add Movie</h2><button id="logoutBtn" class="secondary">Logout</button></div>
+<p class="note">Pehle video provider par apni movie upload karein. Phir uska supported embed URL yahan paste karein. Ye form video file upload nahi karta.</p>
+<label>Movie title</label><input id="movieTitle" placeholder="Movie name">
+<label>Embed URL</label><input id="embedUrl" type="url" placeholder="https://cdn.bamboo-cloud.com/api/embed?...">
+<label>Poster image URL (optional)</label><input id="posterUrl" type="url" placeholder="https://...">
+<label>Description (optional)</label><textarea id="description" rows="3" placeholder="Short description"></textarea>
+<div class="row"><button id="addMovieBtn">Publish Movie</button><button id="cancelEditBtn" class="secondary hidden" type="button">Cancel Edit</button></div>
+<p id="adminMsg" class="note"></p>
+</section>
+</main>
+<footer>AND MOVIES</footer>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, getDocs, addDoc, serverTimestamp, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCpON-Ky54ClmE-fCHzPqhbvi2U3w269fg",
+  authDomain: "and-movie-d9798.firebaseapp.com",
+  projectId: "and-movie-d9798",
+  storageBucket: "and-movie-d9798.firebasestorage.app",
+  messagingSenderId: "147808767008",
+  appId: "1:147808767008:web:74c1bea281e69cfab3c045",
+  measurementId: "G-5RRT863BPK"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const status = msg => $("status").textContent = msg;
+const adminMsg = msg => $("adminMsg").textContent = msg;
+let currentUser = null;
+let editingMovieId = null;
+
+function validEmbed(value){
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && u.hostname === "cdn.bamboo-cloud.com" && u.pathname === "/api/embed";
+  } catch { return false; }
+}
+function safePoster(value){
+  try { const u = new URL(value); return u.protocol === "https:" ? u.href : ""; } catch { return ""; }
+}
+function showMovie(movie){
+  if (!validEmbed(movie.embedUrl)) { alert("This movie has an invalid or unsupported player link."); return; }
+  $("player").src = movie.embedUrl;
+  $("playerWrap").style.display = "block";
+  $("nowTitle").textContent = movie.title || "Now Playing";
+  $("nowTitle").classList.remove("hidden");
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function startEdit(movie) {
+  editingMovieId = movie.id;
+  $("movieTitle").value = movie.title || "";
+  $("embedUrl").value = movie.embedUrl || "";
+  $("posterUrl").value = movie.posterUrl || "";
+  $("description").value = movie.description || "";
+  $("adminHeading").textContent = "Admin: Edit Movie";
+  $("addMovieBtn").textContent = "Save Changes";
+  $("cancelEditBtn").classList.remove("hidden");
+  $("adminPanel").scrollIntoView({behavior:"smooth"});
+}
+function clearEdit() {
+  editingMovieId = null;
+  $("movieTitle").value=""; $("embedUrl").value=""; $("posterUrl").value=""; $("description").value="";
+  $("adminHeading").textContent = "Admin: Add Movie";
+  $("addMovieBtn").textContent = "Publish Movie";
+  $("cancelEditBtn").classList.add("hidden");
+}
+async function removeMovie(movie) {
+  if (!currentUser) { alert("Admin login required."); return; }
+  if (!confirm(`Delete "${movie.title || "this movie"}" from AND MOVIES? The video file on Bamboo Cloud will not be deleted.`)) return;
+  try {
+    await deleteDoc(doc(db,"movies",movie.id));
+    if (editingMovieId === movie.id) clearEdit();
+    adminMsg("Movie catalogue se delete ho gayi. Bamboo Cloud video alag se rahegi.");
+    await loadMovies();
+  } catch(e) { adminMsg("Delete nahi hui: " + e.message); }
+}
+async function loadMovies(){
+  try {
+    const snap = await getDocs(collection(db,"movies"));
+    const list = snap.docs.map(d => ({id:d.id,...d.data()}));
+    list.sort((a,b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    const root = $("movies");
+    root.replaceChildren();
+    if (!list.length) { root.innerHTML = '<div class="empty">Abhi koi movie add nahi hui.</div>'; return; }
+    for (const movie of list) {
+      const card = document.createElement("article"); card.className = "movie";
+      const img = document.createElement("img"); img.alt = movie.title || "Movie poster";
+      img.src = safePoster(movie.posterUrl) || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='450'%3E%3Crect width='100%25' height='100%25' fill='%23202b3d'/%3E%3Ctext x='50%25' y='50%25' fill='white' text-anchor='middle' font-size='22'%3EAND MOVIES%3C/text%3E%3C/svg%3E";
+      const info = document.createElement("div"); info.className = "info";
+      const title = document.createElement("h3"); title.textContent = movie.title || "Untitled";
+      const play = document.createElement("button"); play.textContent = "Watch"; play.addEventListener("click",()=>showMovie(movie));
+      info.append(title,play);
+      if (currentUser) {
+        const actions = document.createElement("div"); actions.className = "row"; actions.style.marginTop = "8px";
+        const edit = document.createElement("button"); edit.className = "secondary"; edit.textContent = "Edit";
+        edit.addEventListener("click",()=>startEdit(movie));
+        const del = document.createElement("button"); del.className = "danger"; del.textContent = "Delete";
+        del.addEventListener("click",()=>removeMovie(movie));
+        actions.append(edit,del); info.append(actions);
+      }
+      card.append(img,info); root.append(card);
+    }
+  } catch (e) {
+    status("Movies load nahi huin. Firestore rules aur internet check karein. " + e.message);
+  }
+}
+// Admin entry is hidden from normal visitors. Open the app URL with ?admin=1
+// to reveal the login form. Firebase Authentication and Firestore Rules still
+// decide who is actually allowed to administer the catalogue.
+const adminEntryRequested = new URLSearchParams(location.search).get("admin") === "1";
+if (adminEntryRequested) $("loginPanel").classList.remove("hidden");
+
+$("adminToggle").onclick = () => {
+  $("adminPanel").classList.toggle("hidden");
+  $("loginPanel").classList.add("hidden");
+};
+$("closeLogin").onclick = () => $("loginPanel").classList.add("hidden");
+$("loginBtn").onclick = async () => {
+  $("loginMsg").textContent = "Signing in...";
+  try {
+    await signInWithEmailAndPassword(auth,$("email").value.trim(),$("password").value);
+    $("loginMsg").textContent = "Login successful.";
+  } catch(e) { $("loginMsg").textContent = "Login failed: " + e.message; }
+};
+$("logoutBtn").onclick = async () => { await signOut(auth); };
+$("cancelEditBtn").onclick = clearEdit;
+$("addMovieBtn").onclick = async () => {
+  const title = $("movieTitle").value.trim();
+  const embedUrl = $("embedUrl").value.trim();
+  if (!title || !validEmbed(embedUrl)) {
+    adminMsg("Movie title aur valid Bamboo Cloud embed URL zaroori hai.");
+    return;
+  }
+  if (!currentUser) { adminMsg("Admin login required."); return; }
+  $("addMovieBtn").disabled = true; adminMsg(editingMovieId ? "Saving changes..." : "Publishing...");
+  try {
+    const movieData = {
+      title, embedUrl, posterUrl:safePoster($("posterUrl").value.trim()),
+      description:$("description").value.trim()
+    };
+    if (editingMovieId) {
+      await updateDoc(doc(db,"movies",editingMovieId),movieData);
+      adminMsg("Movie details update ho gayi.");
+    } else {
+      await addDoc(collection(db,"movies"),{...movieData,createdAt:serverTimestamp()});
+      adminMsg("Movie catalogue mein add ho gayi.");
+    }
+    clearEdit();
+    await loadMovies();
+  } catch(e) { adminMsg("Publish nahi hui: " + e.message); }
+  finally { $("addMovieBtn").disabled = false; }
+};
+onAuthStateChanged(auth,user=>{
+  currentUser = user;
+  const loggedIn = !!user;
+  loadMovies();
+  $("adminPanel").classList.toggle("hidden",!loggedIn);
+  $("adminToggle").classList.toggle("hidden",!loggedIn);
+  if (loggedIn) {
+    $("loginPanel").classList.add("hidden");
+    status("Admin signed in. Movie catalogue ready.");
+  } else {
+    if (!adminEntryRequested) $("loginPanel").classList.add("hidden");
+    status("AND MOVIES connected. Public movie catalogue.");
+  }
+});
+loadMovies();
+</script>
+</body>
+</html>
