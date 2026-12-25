@@ -67,10 +67,10 @@ footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
 
 <section id="adminPanel" class="panel hidden">
 <div class="row" style="justify-content:space-between"><h2 id="adminHeading">Admin: Add Movie</h2><button id="logoutBtn" class="secondary">Logout</button></div>
-<p class="note">Video hosting website par upload karein, phir share, preview, embed, ya direct MP4/WebM link paste karein. Google Drive preview app ke andar khul sakta hai; direct MP4/WebM par AND MOVIES ke video controls milenge. Ye form khud video upload nahi karta.</p>
+<p class="note">Sirf Bamboo Cloud video ka HTTPS embed/player link paste karein. Video pehle Bamboo Cloud par upload honi chahiye. Ye form khud video upload nahi karta.</p>
 <label>Movie title</label><input id="movieTitle" placeholder="Movie name">
-<label>Video Link (Bamboo Cloud, Google Drive, YouTube, Vimeo, ya doosra HTTPS player link)</label><input id="embedUrl" type="url" placeholder="Paste video share / preview / embed URL">
-<p class="note">Google Drive: file ko “Anyone with the link” par set karein. Share link paste karein. Direct MP4/WebM links par built-in video controls chalenge. Drive, YouTube aur Vimeo apne hosted player controls use kar sakte hain.</p>
+<label>Bamboo Cloud Embed / Player URL</label><input id="embedUrl" type="url" placeholder="Paste Bamboo Cloud / Kaltura embed URL">
+<p class="note">Sirf Bamboo Cloud (Kaltura) ka HTTPS embed/player URL chalega. Google Drive, YouTube aur doosre video links supported nahi hain.</p>
 <label>Poster image URL (optional)</label><input id="posterUrl" type="url" placeholder="https://...">
 <label>Description (optional)</label><textarea id="description" rows="3" placeholder="Short description"></textarea>
 <div class="row"><button id="addMovieBtn">Publish Movie</button><button id="cancelEditBtn" class="secondary hidden" type="button">Cancel Edit</button></div>
@@ -107,35 +107,14 @@ function normalizeVideoUrl(value){
   try {
     const u = new URL(value.trim());
     if (u.protocol !== "https:") return "";
-    const host = u.hostname.toLowerCase().replace(/^www\./, "");
-
-    // Google Drive share link -> embedded preview player
-    if (host === "drive.google.com") {
-      const match = u.pathname.match(/\/file\/d\/([^/]+)/);
-      const id = match && match[1];
-      if (id) return `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
-      if (u.pathname === "/open" && u.searchParams.get("id"))
-        return `https://drive.google.com/file/d/${encodeURIComponent(u.searchParams.get("id"))}/preview`;
-    }
-
-    // YouTube share/watch links -> embed player
-    if (host === "youtu.be") {
-      const id = u.pathname.split("/").filter(Boolean)[0];
-      if (id) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}`;
-    }
-    if (host === "youtube.com" || host === "m.youtube.com") {
-      const id = u.searchParams.get("v");
-      if (id) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}`;
-      const shorts = u.pathname.match(/^\/shorts\/([^/]+)/);
-      if (shorts) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(shorts[1])}`;
-      if (u.pathname.startsWith("/embed/")) return u.href;
-    }
-
-    // Bamboo Cloud and other HTTPS embed/player URLs
+    const host = u.hostname.toLowerCase();
+    // Only allow Bamboo Cloud / Kaltura hosted player URLs.
+    if (!(host.includes("kaltura") || host.includes("bamboocloud"))) return "";
     return u.href;
   } catch { return ""; }
 }
 function validEmbed(value){ return !!normalizeVideoUrl(value); }
+
 function safePoster(value){
   try { const u = new URL(value); return u.protocol === "https:" ? u.href : ""; } catch { return ""; }
 }
@@ -148,24 +127,14 @@ function isDirectVideoUrl(value){
 function showMovie(movie){
   const rawUrl = (movie.embedUrl || "").trim();
   const playerUrl = normalizeVideoUrl(rawUrl);
-  if (!playerUrl) { alert("Please use a valid HTTPS video share, preview, or embed link."); return; }
+  if (!playerUrl) { alert("Please use a valid Bamboo Cloud / Kaltura HTTPS embed or player URL."); return; }
   const iframe = $("player"), video = $("nativeVideo");
   video.pause(); video.removeAttribute("src"); video.load();
   iframe.src = "about:blank";
-  if (isDirectVideoUrl(rawUrl)) {
-    iframe.style.display = "none";
-    video.style.display = "block";
-    video.src = rawUrl;
-    $("playerHint").textContent = "Direct video link: AND MOVIES player controls available.";
-  } else {
-    video.style.display = "none";
-    iframe.style.display = "block";
-    iframe.src = playerUrl;
-    const host = (()=>{try{return new URL(playerUrl).hostname}catch{return "video host"}})();
-    $("playerHint").textContent = host.includes("drive.google.com")
-      ? "Google Drive ka supported preview player app ke andar chalega. Drive sharing ‘Anyone with the link’ honi chahiye."
-      : "Hosted player app ke andar chalega. Controls video hosting service ke mutabiq honge.";
-  }
+  video.style.display = "none";
+  iframe.style.display = "block";
+  iframe.src = playerUrl;
+  $("playerHint").textContent = "Bamboo Cloud hosted player app ke andar chalega. Controls Bamboo Cloud player ke honge.";
   $("playerWrap").style.display = "block";
   $("nowTitle").textContent = movie.title || "Now Playing";
   $("nowTitle").classList.remove("hidden");
@@ -272,7 +241,7 @@ $("addMovieBtn").onclick = async () => {
   const title = $("movieTitle").value.trim();
   const embedUrl = $("embedUrl").value.trim();
   if (!title || !validEmbed(embedUrl)) {
-    adminMsg("Movie title aur valid HTTPS video link zaroori hai.");
+    adminMsg("Movie title aur valid Bamboo Cloud / Kaltura embed URL zaroori hai.");
     return;
   }
   if (!currentUser) { adminMsg("Admin login required."); return; }
