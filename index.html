@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AND MOVIES</title>
+<title>AND MOVIES | Bamboo Cloud</title>
 <style>
 :root{color-scheme:dark;--bg:#090d16;--panel:#121a29;--muted:#aab4c5;--accent:#e6b84b;--line:#263248}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff;font-family:Arial,sans-serif}
@@ -69,8 +69,8 @@ footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
 <div class="row" style="justify-content:space-between"><h2 id="adminHeading">Admin: Add Movie</h2><button id="logoutBtn" class="secondary">Logout</button></div>
 <p class="note">Sirf Bamboo Cloud video ka HTTPS embed/player link paste karein. Video pehle Bamboo Cloud par upload honi chahiye. Ye form khud video upload nahi karta.</p>
 <label>Movie title</label><input id="movieTitle" placeholder="Movie name">
-<label>Bamboo Cloud Embed / Player URL</label><input id="embedUrl" type="url" placeholder="Paste Bamboo Cloud / Kaltura embed URL">
-<p class="note">Sirf Bamboo Cloud (Kaltura) ka HTTPS embed/player URL chalega. Google Drive, YouTube aur doosre video links supported nahi hain.</p>
+<label>Bamboo Cloud Embed Code ya Player URL</label><textarea id="embedUrl" rows="4" placeholder="Yahan poora Bamboo Cloud iframe code ya https://cdn.bamboo-cloud.com/api/embed... URL paste karein"></textarea>
+<p class="note">Poora iframe code ya uske andar ka src URL, dono paste kar sakte hain. Google Drive, YouTube aur doosre video links allowed nahi hain.</p>
 <label>Poster image URL (optional)</label><input id="posterUrl" type="url" placeholder="https://...">
 <label>Description (optional)</label><textarea id="description" rows="3" placeholder="Short description"></textarea>
 <div class="row"><button id="addMovieBtn">Publish Movie</button><button id="cancelEditBtn" class="secondary hidden" type="button">Cancel Edit</button></div>
@@ -105,11 +105,20 @@ let editingMovieId = null;
 
 function normalizeVideoUrl(value){
   try {
-    const u = new URL(value.trim());
+    let raw = String(value || "").trim();
+    // Accept either a direct player URL or the complete iframe embed code.
+    if (/<iframe\b/i.test(raw)) {
+      const match = raw.match(/<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i);
+      if (!match) return "";
+      raw = match[1].replace(/&amp;/g, "&");
+    }
+    const u = new URL(raw);
     if (u.protocol !== "https:") return "";
     const host = u.hostname.toLowerCase();
-    // Only allow Bamboo Cloud / Kaltura hosted player URLs.
-    if (!(host.includes("kaltura") || host.includes("bamboocloud"))) return "";
+    // Bamboo Cloud player domain and its Kaltura player hosts only.
+    const allowed = host === "bamboo-cloud.com" || host.endsWith(".bamboo-cloud.com") || host.includes("kaltura");
+    if (!allowed) return "";
+    if (!u.pathname.includes("/api/embed") && !host.includes("kaltura")) return "";
     return u.href;
   } catch { return ""; }
 }
@@ -241,7 +250,7 @@ $("addMovieBtn").onclick = async () => {
   const title = $("movieTitle").value.trim();
   const embedUrl = $("embedUrl").value.trim();
   if (!title || !validEmbed(embedUrl)) {
-    adminMsg("Movie title aur valid Bamboo Cloud / Kaltura embed URL zaroori hai.");
+    adminMsg("Movie title zaroori hai. Video box mein Bamboo Cloud ka poora iframe code ya uska HTTPS Player URL paste karein.");
     return;
   }
   if (!currentUser) { adminMsg("Admin login required."); return; }
