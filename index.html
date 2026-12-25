@@ -15,7 +15,14 @@ main{max-width:1000px;margin:auto;padding:18px}
 .note{color:var(--muted);font-size:13px;line-height:1.5}
 #status{margin:12px 0;color:var(--muted);font-size:13px}
 #playerWrap{display:none;background:#000;border-radius:12px;overflow:hidden;margin:16px 0}
-#player{width:100%;aspect-ratio:16/9;border:0;display:block}
+#playerStage{position:relative;width:100%;background:#000;aspect-ratio:16/9}
+#player{width:100%;height:100%;border:0;display:block}
+#nativeVideo{width:100%;height:100%;display:none;background:#000}
+.playerBar{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:9px;background:#101827;border-top:1px solid var(--line)}
+.playerBar .note{margin:0;flex:1}
+#playerWrap:fullscreen{width:100%;height:100%;margin:0;border-radius:0;display:flex;flex-direction:column}
+#playerWrap:fullscreen #playerStage{flex:1;aspect-ratio:auto}
+#playerWrap:fullscreen #nativeVideo{object-fit:contain}
 #nowTitle{font-size:20px;margin:12px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:13px}
 .movie{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -35,7 +42,15 @@ footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
 <main>
 <div id="status">Connecting to AND MOVIES...</div>
 <section id="playerWrap">
-<iframe id="player" title="Movie player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+  <div id="playerStage">
+    <iframe id="player" title="Movie player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <video id="nativeVideo" controls playsinline preload="metadata"></video>
+  </div>
+  <div class="playerBar">
+    <p id="playerHint" class="note">Movie AND MOVIES ke andar chal rahi hai.</p>
+    <button id="fullBtn" type="button">Full Screen</button>
+    <button id="closePlayer" class="secondary" type="button">Close</button>
+  </div>
 </section>
 <h2 id="nowTitle" class="hidden"></h2>
 <h2>Movies</h2>
@@ -52,10 +67,10 @@ footer{text-align:center;padding:24px;color:var(--muted);font-size:12px}
 
 <section id="adminPanel" class="panel hidden">
 <div class="row" style="justify-content:space-between"><h2 id="adminHeading">Admin: Add Movie</h2><button id="logoutBtn" class="secondary">Logout</button></div>
-<p class="note">Admin yahan Google Drive ya YouTube ki movie link paste kare. Publish karne ke baad movie sab users ki list mein nazar aayegi aur woh Watch dabakar dekh sakenge. Video file Google Drive par hi rehti hai, app mein upload nahi hoti.</p>
+<p class="note">Video hosting website par upload karein, phir share, preview, embed, ya direct MP4/WebM link paste karein. Google Drive preview app ke andar khul sakta hai; direct MP4/WebM par AND MOVIES ke video controls milenge. Ye form khud video upload nahi karta.</p>
 <label>Movie title</label><input id="movieTitle" placeholder="Movie name">
-<label>Google Drive ya YouTube Video Link</label><input id="embedUrl" type="url" placeholder="Google Drive ya YouTube link paste karein">
-<p class="note">Google Drive mein General access “Anyone with the link” aur Viewer set karein. YouTube ka normal video link ya Google Drive ki video file ka share link paste karein. Folder link nahi.</p>
+<label>Video Link (Bamboo Cloud, Google Drive, YouTube, Vimeo, ya doosra HTTPS player link)</label><input id="embedUrl" type="url" placeholder="Paste video share / preview / embed URL">
+<p class="note">Google Drive: file ko “Anyone with the link” par set karein. Share link paste karein. Direct MP4/WebM links par built-in video controls chalenge. Drive, YouTube aur Vimeo apne hosted player controls use kar sakte hain.</p>
 <label>Poster image URL (optional)</label><input id="posterUrl" type="url" placeholder="https://...">
 <label>Description (optional)</label><textarea id="description" rows="3" placeholder="Short description"></textarea>
 <div class="row"><button id="addMovieBtn">Publish Movie</button><button id="cancelEditBtn" class="secondary hidden" type="button">Cancel Edit</button></div>
@@ -93,39 +108,88 @@ function normalizeVideoUrl(value){
     const u = new URL(value.trim());
     if (u.protocol !== "https:") return "";
     const host = u.hostname.toLowerCase().replace(/^www\./, "");
-    // YouTube: accept watch, youtu.be, shorts, and embed links.
-    if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
-      let id = "";
-      if (host === "youtu.be") id = u.pathname.split("/").filter(Boolean)[0] || "";
-      else if (u.pathname === "/watch") id = u.searchParams.get("v") || "";
-      else { const m = u.pathname.match(/^\/(?:embed|shorts)\/([A-Za-z0-9_-]+)/); if (m) id = m[1]; }
-      if (!/^[A-Za-z0-9_-]{6,}$/.test(id)) return "";
-      return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}`;
+
+    // Google Drive share link -> embedded preview player
+    if (host === "drive.google.com") {
+      const match = u.pathname.match(/\/file\/d\/([^/]+)/);
+      const id = match && match[1];
+      if (id) return `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
+      if (u.pathname === "/open" && u.searchParams.get("id"))
+        return `https://drive.google.com/file/d/${encodeURIComponent(u.searchParams.get("id"))}/preview`;
     }
 
-    // Google Drive file share links.
-    if (host !== "drive.google.com") return "";
-    let id = "";
-    const fileMatch = u.pathname.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
-    if (fileMatch) id = fileMatch[1];
-    if (!id) id = u.searchParams.get("id") || "";
-    if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) return "";
-    return `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
+    // YouTube share/watch links -> embed player
+    if (host === "youtu.be") {
+      const id = u.pathname.split("/").filter(Boolean)[0];
+      if (id) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}`;
+    }
+    if (host === "youtube.com" || host === "m.youtube.com") {
+      const id = u.searchParams.get("v");
+      if (id) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}`;
+      const shorts = u.pathname.match(/^\/shorts\/([^/]+)/);
+      if (shorts) return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(shorts[1])}`;
+      if (u.pathname.startsWith("/embed/")) return u.href;
+    }
+
+    // Bamboo Cloud and other HTTPS embed/player URLs
+    return u.href;
   } catch { return ""; }
 }
 function validEmbed(value){ return !!normalizeVideoUrl(value); }
 function safePoster(value){
   try { const u = new URL(value); return u.protocol === "https:" ? u.href : ""; } catch { return ""; }
 }
+function isDirectVideoUrl(value){
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && /\.(mp4|m4v|webm|ogv)(\?.*)?$/i.test(u.href);
+  } catch { return false; }
+}
 function showMovie(movie){
-  const playerUrl = normalizeVideoUrl(movie.embedUrl || "");
-  if (!playerUrl) { alert("Please paste a valid Google Drive or YouTube video link."); return; }
-  $("player").src = playerUrl;
+  const rawUrl = (movie.embedUrl || "").trim();
+  const playerUrl = normalizeVideoUrl(rawUrl);
+  if (!playerUrl) { alert("Please use a valid HTTPS video share, preview, or embed link."); return; }
+  const iframe = $("player"), video = $("nativeVideo");
+  video.pause(); video.removeAttribute("src"); video.load();
+  iframe.src = "about:blank";
+  if (isDirectVideoUrl(rawUrl)) {
+    iframe.style.display = "none";
+    video.style.display = "block";
+    video.src = rawUrl;
+    $("playerHint").textContent = "Direct video link: AND MOVIES player controls available.";
+  } else {
+    video.style.display = "none";
+    iframe.style.display = "block";
+    iframe.src = playerUrl;
+    const host = (()=>{try{return new URL(playerUrl).hostname}catch{return "video host"}})();
+    $("playerHint").textContent = host.includes("drive.google.com")
+      ? "Google Drive ka supported preview player app ke andar chalega. Drive sharing ‘Anyone with the link’ honi chahiye."
+      : "Hosted player app ke andar chalega. Controls video hosting service ke mutabiq honge.";
+  }
   $("playerWrap").style.display = "block";
   $("nowTitle").textContent = movie.title || "Now Playing";
   $("nowTitle").classList.remove("hidden");
   window.scrollTo({top:0,behavior:"smooth"});
 }
+function closePlayer(){
+  const video = $("nativeVideo"); video.pause(); video.removeAttribute("src"); video.load();
+  $("player").src = "about:blank";
+  $("playerWrap").style.display = "none";
+  $("nowTitle").classList.add("hidden");
+}
+$("closePlayer").onclick = closePlayer;
+$("fullBtn").onclick = async () => {
+  const wrap = $("playerWrap");
+  try {
+    if (!document.fullscreenElement) {
+      await wrap.requestFullscreen();
+      try { await screen.orientation.lock("landscape"); } catch {}
+    } else { await document.exitFullscreen(); }
+  } catch { alert("Fullscreen is not supported by this app/browser version."); }
+};
+document.addEventListener("fullscreenchange",()=>{
+  if (!document.fullscreenElement) { try { screen.orientation.unlock(); } catch {} }
+});
 function startEdit(movie) {
   editingMovieId = movie.id;
   $("movieTitle").value = movie.title || "";
@@ -146,11 +210,11 @@ function clearEdit() {
 }
 async function removeMovie(movie) {
   if (!currentUser) { alert("Admin login required."); return; }
-  if (!confirm(`Delete "${movie.title || "this movie"}" from AND MOVIES? The video file on Google Drive will not be deleted.`)) return;
+  if (!confirm(`Delete "${movie.title || "this movie"}" from AND MOVIES? The video file on Bamboo Cloud will not be deleted.`)) return;
   try {
     await deleteDoc(doc(db,"movies",movie.id));
     if (editingMovieId === movie.id) clearEdit();
-    adminMsg("Movie catalogue se delete ho gayi. Google Drive video alag se rahegi.");
+    adminMsg("Movie catalogue se delete ho gayi. Bamboo Cloud video alag se rahegi.");
     await loadMovies();
   } catch(e) { adminMsg("Delete nahi hui: " + e.message); }
 }
@@ -208,7 +272,7 @@ $("addMovieBtn").onclick = async () => {
   const title = $("movieTitle").value.trim();
   const embedUrl = $("embedUrl").value.trim();
   if (!title || !validEmbed(embedUrl)) {
-    adminMsg("Movie title aur valid Google Drive ya YouTube video link zaroori hai.");
+    adminMsg("Movie title aur valid HTTPS video link zaroori hai.");
     return;
   }
   if (!currentUser) { adminMsg("Admin login required."); return; }
